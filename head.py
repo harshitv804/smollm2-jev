@@ -1,4 +1,4 @@
-"""Clef-style Joint-Schema Decision Head using Gated SDPA Attention and SwiGLU."""
+"""Joint-schema decision head using gated scaled dot-product attention and SwiGLU."""
 
 from __future__ import annotations
 
@@ -9,11 +9,15 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from config import HeadConfig
-from encoder import EncodedRecord
+from encoder import KIND_TO_ID, EncodedRecord
+
+
+def _mean_pool_spans(features: torch.Tensor, spans: list[tuple[int, int]]) -> torch.Tensor:
+    return torch.stack([features[start:end].mean(dim=0) for start, end in spans])
 
 
 class GatedMultiHeadSDPA(nn.Module):
-    """Multi-head SDPA with an input-dependent sigmoid gate applied right after SDPA."""
+    """Multi-head scaled dot-product attention with a query-dependent sigmoid output gate."""
 
     def __init__(self, width: int, num_heads: int, dropout: float = 0.1) -> None:
         super().__init__()
@@ -46,7 +50,6 @@ class GatedMultiHeadSDPA(nn.Module):
         )
         attn_output = attn_output.transpose(1, 2).contiguous().view(batch_size, query_len, self.width)
 
-        # Elementwise query-dependent sigmoid gate right after SDPA, before output projection
         attn_gate = torch.sigmoid(self.gate_proj(query_inputs))
         return self.output_proj(attn_output * attn_gate)
 
@@ -116,7 +119,7 @@ class CrossFieldReasoningBlock(nn.Module):
 
 
 class JointSchemaHead(nn.Module):
-    """Maps backbone `last_hidden_state` and span bookmarks to per-option decision logits."""
+    """Map backbone hidden states and span indices to per-option decision logits."""
 
     def __init__(self, hidden_size: int, cfg: HeadConfig | None = None) -> None:
         super().__init__()
@@ -130,7 +133,7 @@ class JointSchemaHead(nn.Module):
         self.global_summary_proj = nn.Linear(hidden_size, width, bias=False)
         self.option_context_proj = nn.Linear(hidden_size, width, bias=False)
         self.option_lexical_proj = nn.Linear(hidden_size, width, bias=False)
-        self.question_type_embedding = nn.Embedding(3, width)  # 0=noul, 1=choice, 2=score
+        self.question_type_embedding = nn.Embedding(len(KIND_TO_ID), width)
 
         self.evidence_routing_blocks = nn.ModuleList(
             [EvidenceRoutingBlock(width, cfg.num_heads, cfg.ffn_dim, cfg.dropout) for _ in range(cfg.routing_layers)]
@@ -173,9 +176,7 @@ class JointSchemaHead(nn.Module):
             prompt_memory = self.prompt_memory_proj(prompt_hidden).unsqueeze(0)
             global_summary = prompt_hidden[-1]
 
-            question_vectors = torch.stack(
-                [prompt_hidden[s:e].mean(dim=0) for s, e in record.question_spans]
-            )
+            question_vectors = _mean_pool_spans(prompt_hidden, record.question_spans)
             question_type_ids = torch.tensor(record.question_types, device=prompt_hidden.device, dtype=torch.long)
 
             option_queries_per_question: list[torch.Tensor] = []
@@ -183,7 +184,7 @@ class JointSchemaHead(nn.Module):
             option_counts: list[int] = []
 
             for q_idx, opt_spans in enumerate(record.option_spans):
-                option_context = torch.stack([prompt_hidden[s:e].mean(dim=0) for s, e in opt_spans])
+                option_context = _mean_pool_spans(prompt_hidden, opt_spans)
                 option_lexical = torch.stack(
                     [static_embeddings[input_ids[batch_idx, s:e]].mean(dim=0) for s, e in opt_spans]
                 )
@@ -247,14 +248,15 @@ def decision_distill_loss(
     records: list[EncodedRecord],
     brier_weight: float = 1.0,
 ) -> tuple[torch.Tensor, dict[str, float]]:
-    """Soft cross-entropy + soft Brier loss in float32 for teacher-distilled probabilities."""
+    """Compute soft cross-entropy and soft Brier loss in float32."""
     ce_terms: list[torch.Tensor] = []
     brier_terms: list[torch.Tensor] = []
     correct_count = 0
     total_count = 0
 
     for record_logits, record in zip(batch_logits, records):
-        assert record.targets is not None, f"Record {record.record_id!r} has no targets"
+        if record.targets is None:
+            raise ValueError(f"Record {record.record_id!r} has no targets")
         for logits, target_probs in zip(record_logits, record.targets):
             logits_f32 = logits.float()
             target_f32 = torch.tensor(target_probs, device=logits_f32.device, dtype=torch.float32)

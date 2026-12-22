@@ -1,3 +1,6 @@
+# Generated datasets
+data/
+
 # Model weights & checkpoints
 smollm2-135m-instruct-backbone/
 checkpoints/

@@ -1,4 +1,4 @@
-"""Training and validation for the SmolLM2-135M LoRA+ Decision Model."""
+"""Training and validation loop for the SmolLM2-135M decision model."""
 
 from __future__ import annotations
 
@@ -133,7 +133,7 @@ def train(cfg: ExperimentConfig) -> None:
         else:
             lora_b_params.append(param)
 
-    lora_params = lora_a_params + lora_b_params
+    trainable_params = lora_a_params + lora_b_params + list(head.parameters())
     optimizer = torch.optim.AdamW(
         [
             {"params": lora_a_params, "lr": cfg.train.lora_a_lr, "weight_decay": cfg.train.weight_decay},
@@ -165,7 +165,7 @@ def train(cfg: ExperimentConfig) -> None:
                 accum[key] += metrics[key] / cfg.train.grad_accum_steps
 
         torch.nn.utils.clip_grad_norm_(
-            lora_params + list(head.parameters()),
+            trainable_params,
             max_norm=cfg.train.max_grad_norm,
         )
         optimizer.step()

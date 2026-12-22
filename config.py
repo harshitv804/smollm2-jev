@@ -1,4 +1,4 @@
-"""Dataclass configuration for the SmolLM2-135M Gated-LoRA Decision Model."""
+"""Configuration dataclasses for the SmolLM2-135M decision model."""
 
 from __future__ import annotations
 
@@ -52,8 +52,8 @@ class TrainConfig:
     output_dir: str = "checkpoints/smollm2-decision"
     max_steps: int = 500
     grad_accum_steps: int = 4
-    lora_a_lr: float = 5e-5   # LoRA+ smaller LR for A (lora_down)
-    lora_b_lr: float = 2e-4   # LoRA+ larger LR for B (lora_up)
+    lora_a_lr: float = 5e-5  # Lower LoRA+ learning rate for lora_down.
+    lora_b_lr: float = 2e-4  # Higher LoRA+ learning rate for lora_up.
     head_lr: float = 3e-4
     weight_decay: float = 0.01
     warmup_ratio: float = 0.1

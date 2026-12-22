@@ -36,9 +36,11 @@ def encode_questions_record(
     max_length: int = 2048,
     rng: random.Random | None = None,
 ) -> EncodedRecord:
-    """Serialize state + questions into ChatML token IDs with exact (start, end) spans."""
+    """Serialize a state and its questions into ChatML token IDs with token spans."""
     rand = rng if rng is not None else random
-    encode = lambda text: tokenizer.encode(text, add_special_tokens=False)
+
+    def encode(text: str) -> list[int]:
+        return tokenizer.encode(text, add_special_tokens=False)
 
     question_items = [dict(q) for q in questions]
     if shuffle_questions and len(question_items) > 1:
@@ -66,7 +68,7 @@ def encode_questions_record(
                 f"Record {record_id!r}: {len(options)} options != {len(target)} targets"
             )
 
-        # Shuffle unordered option types (choice/noul) alongside their targets; keep score ordered.
+        # Shuffle unordered option types alongside their targets, keeping score options ordered.
         if shuffle_options and kind in ("choice", "noul") and len(options) > 1:
             perm = list(range(len(options)))
             rand.shuffle(perm)
@@ -100,7 +102,7 @@ def encode_questions_record(
         if target is not None:
             targets_all.append(target)
 
-    # Final token sees the entire state + schema under causal attention (used as global_summary).
+    # The final token attends to the full state and schema and provides global_summary.
     schema_ids.extend(encode("<|im_end|>\n<|im_start|>assistant\nJOINT SCHEMA DECISIONS:"))
 
     prefix_ids = encode(
@@ -138,7 +140,7 @@ def encode_jev_row(
     max_length: int = 2048,
     rng: random.Random | None = None,
 ) -> EncodedRecord:
-    """Encode a single row from SargeDev/jev-distill-corpus-v3."""
+    """Encode a single decision row into an EncodedRecord."""
     return encode_questions_record(
         state=row["state"],
         questions=[

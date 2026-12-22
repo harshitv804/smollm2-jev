@@ -1,12 +1,13 @@
-"""Streaming dataset, collate_fn, and DataLoader builder."""
+"""Dataset, batch collation, and DataLoader builder."""
 
 from __future__ import annotations
 
 from functools import partial
+from pathlib import Path
 import random
 from typing import Any, Iterator
 
-from datasets import load_dataset
+from datasets import load_dataset, load_from_disk
 import torch
 from torch.utils.data import DataLoader, IterableDataset
 from transformers import PreTrainedTokenizerBase
@@ -16,7 +17,7 @@ from encoder import EncodedRecord, encode_jev_row
 
 
 def collate_records(records: list[EncodedRecord], pad_token_id: int) -> dict[str, Any]:
-    """Right-pad token sequences so all (start, end) span indices stay unchanged."""
+    """Right-pad token sequences so span start and end indices stay valid."""
     batch_size = len(records)
     max_seq_len = max(len(rec.input_ids) for rec in records)
 
@@ -36,7 +37,7 @@ def collate_records(records: list[EncodedRecord], pad_token_id: int) -> dict[str
 
 
 class JevDecisionDataset(IterableDataset):
-    """Streams and encodes rows from SargeDev/jev-distill-corpus-v3 on the fly."""
+    """Stream and encode rows from a HuggingFace Hub dataset or a local dataset on disk."""
 
     def __init__(
         self,
@@ -59,13 +60,27 @@ class JevDecisionDataset(IterableDataset):
         self.max_examples = max_examples
         self.infinite = infinite
 
+    def _load_rows(self) -> Iterator[dict[str, Any]]:
+        local_path = Path(self.dataset_name)
+        if local_path.exists():
+            dataset = load_from_disk(str(local_path))
+            if not hasattr(dataset, "keys") or self.split not in dataset:
+                available = list(dataset.keys()) if hasattr(dataset, "keys") else []
+                raise ValueError(
+                    f"Split {self.split!r} not found in {local_path}; available: {available}"
+                )
+            yield from dataset[self.split]
+        else:
+            yield from load_dataset(self.dataset_name, split=self.split, streaming=True)
+
     def __iter__(self) -> Iterator[EncodedRecord]:
         epoch = 0
         yielded = 0
 
         while True:
             rng = random.Random(self.seed + epoch)
-            for row in load_dataset(self.dataset_name, split=self.split, streaming=True):
+            epoch_yielded = 0
+            for row in self._load_rows():
                 try:
                     encoded = encode_jev_row(
                         row=row,
@@ -79,10 +94,11 @@ class JevDecisionDataset(IterableDataset):
 
                 yield encoded
                 yielded += 1
+                epoch_yielded += 1
                 if self.max_examples is not None and yielded >= self.max_examples:
                     return
 
-            if not self.infinite:
+            if not self.infinite or epoch_yielded == 0:
                 return
             epoch += 1
 

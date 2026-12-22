@@ -80,4 +80,5 @@ def save_lora(backbone: nn.Module, save_path: Path) -> None:
 def load_lora(backbone: nn.Module, load_path: Path) -> None:
     weights = load_file(str(load_path))
     _, unexpected = backbone.load_state_dict(weights, strict=False)
-    assert not unexpected, f"Unexpected keys in LoRA checkpoint: {unexpected}"
+    if unexpected:
+        raise ValueError(f"Unexpected keys in LoRA checkpoint: {unexpected}")
