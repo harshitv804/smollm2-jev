@@ -1,0 +1,21 @@
+# Model weights & checkpoints
+smollm2-135m-instruct-backbone/
+checkpoints/
+*.safetensors
+*.bin
+*.pt
+*.pth
+
+# Python & virtual environments
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Notebooks & editor/agent scratch
+test.ipynb
+.ipynb_checkpoints/
+.agents/
+.vscode/
+.DS_Store
+Thumbs.db
